@@ -71,14 +71,64 @@
 
 .upload-btn {
   padding: 5px 10px;
-  background-color: #28a745;
+  background-color: #007bff;
   color: white;
   cursor: pointer;
   border-radius: 5px;
+  border: none;
+  transition: background 0.3s;
+}
+
+.upload-btn:hover {
+  background-color: #0056b3;
 }
 
 .blue-btn {
   background-color: #007bff;
+  color: white;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: none;
+  cursor: pointer;
+  transition: background 0.3s;
+}
+
+.blue-btn:hover {
+  background-color: #0056b3;
+}
+
+.danger-btn {
+  background-color: #dc3545;
+  color: white;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: none;
+  cursor: pointer;
+  transition: background 0.3s;
+}
+
+.danger-btn:hover {
+  background-color: #b02a37;
+}
+
+.analysis-btn {
+  background-color: #17a2b8; /* teal/blue */
+  color: white;
+  padding: 6px 14px;
+  border-radius: 4px;
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.3s;
+}
+
+.analysis-btn:hover {
+  background-color: #117a8b;
+}
+
+.analysis-btn:disabled {
+  background-color: #cccccc;
+  cursor: not-allowed;
 }
 
 .preview-card {
@@ -136,28 +186,14 @@
 .upload-weather-container {
   display: flex;
   align-items: center;
-  gap: 15px; /* space between upload button and dropdown */
+  gap: 15px;
   margin-bottom: 10px;
 }
 
 .upload-weather-container label {
   display: flex;
   align-items: center;
-  gap: 5px; /* optional: space between label text and select */
-}
-
-.upload-btn {
-  padding: 5px 10px;
-  background-color: #007bff;
-  color: white;
-  border-radius: 5px;
-  cursor: pointer;
-  border: none;
-  transition: background 0.3s;
-}
-
-.upload-btn:hover {
-  background-color: #0056b3;
+  gap: 5px;
 }
 
 /* progress bar style */
@@ -192,15 +228,14 @@
   border-radius: 50%;
 }
 
-/* Bold and same width progress labels/status */
 .progress-label {
   font-weight: bold;
-  flex: 1; /* same width for all labels */
+  flex: 1;
 }
 
 .progress-status {
   font-weight: bold;
-  width: 110px; /* fixed width for alignment */
+  width: 110px;
 }
 
 /* complete button style */
