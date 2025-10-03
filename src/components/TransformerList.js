@@ -55,6 +55,7 @@ export default function TransformerList({
       <div className="search-bar">
         <select
           value={searchFieldDetails}
+          name="searchFieldDetails"
           onChange={(e) => setSearchFieldDetails(e.target.value)}
           className="search-select"
         >
@@ -66,6 +67,7 @@ export default function TransformerList({
         <input
           type="text"
           placeholder="Enter search value..."
+          name="searchQueryDetails"
           value={searchQueryDetails}
           onChange={(e) => setSearchQueryDetails(e.target.value)}
           className="search-input"

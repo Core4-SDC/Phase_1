@@ -72,36 +72,103 @@ export default function InspectionViewModal({
 
   // --- Completion ---
   const [isCompleted, setIsCompleted] = useState(false);
-  const handleComplete = () => {
+  const handleComplete = async () => {
     const updatedInspection = {
       ...inspection,
+      // Persist current state first
+      // baselineImage, // Do not save large image data to localStorage
+      baselineWeather,
+      baselineUploadDate,
+      // maintenanceImage, // Do not save large image data to localStorage
+      maintenanceWeather,
+      maintenanceUploadDate,
+      anomalies,
+      // annotatedImage, // Do not save large image data to localStorage
+      // Then update status to complete
       status: "Completed",
       inspectedDate: inspection.date,
       date: null,
       progressStatus: {
         thermalUpload: "Completed",
         aiAnalysis: "Completed",
-        review: "Completed"
-      }
+        review: "Completed",
+      },
     };
-    setProgressStatus(updatedInspection.progressStatus);
-    setIsCompleted(true);
     if (updateInspection) updateInspection(updatedInspection);
+    // Now close the modal
+    onClose();
   };
 
+  // ---------------- AI Analysis + Annotations ----------------
+  const [annotatedImage, setAnnotatedImage] = useState(inspection.annotatedImage || null); // data-uri or url
+  const [anomalies, setAnomalies] = useState(inspection.anomalies || []); // {id,x,y,w,h,confidence,comment,source,deleted}
+  const [isRunningAI, setIsRunningAI] = useState(false);
+  const [aiThreshold, setAiThreshold] = useState(0.5); // New state for AI threshold
+  const [zoomLevel, setZoomLevel] = useState(1); // Re-add state for zoom slider
+  const [imageLoaded, setImageLoaded] = useState(0); // State to trigger re-render on image load
+  const [hoveredAnomalyId, setHoveredAnomalyId] = useState(null); // For highlighting
+
+  // Filter out deleted anomalies for display
+  const visibleAnomalies = anomalies.filter(a => !a.deleted);
+
+  // Canvas / image refs for adding boxes
+  const annotatedImgRef = useRef(null);
+  const annotLayerRef = useRef(null);
+  const [isAddingBox, setIsAddingBox] = useState(false);
+  const [newBoxStart, setNewBoxStart] = useState(null);
+
+  // Helper: convert dataURL to File for upload
+  function dataURLtoFile(dataurl, filename) {
+    if (!dataurl) return null;
+    const arr = dataurl.split(',');
+    const mime = arr[0].match(/:(.*?);/)[1];
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) u8arr[n] = bstr.charCodeAt(n);
+    return new File([u8arr], filename, { type: mime });
+  }
+
+  // Edit comment for anomaly
+  const handleCommentChange = (id, text) => {
+    setAnomalies(prev => prev.map(a => a.id === id ? { ...a, comment: text } : a));
+  };
+
+  // Delete (mark deleted) or restore
+  const handleDeleteAnomaly = (id) => {
+    const anomalyToDelete = anomalies.find(a => a.id === id);
+    if (anomalyToDelete && anomalyToDelete.source === 'ai') {
+      const reason = prompt("Please provide a reason for deleting this AI-detected anomaly:");
+      if (reason) setAnomalies(prev => prev.map(a => a.id === id ? { ...a, deleted: true, comment: `Deleted by user. Reason: ${reason}` } : a));
+    } else setAnomalies(prev => prev.map(a => a.id === id ? { ...a, deleted: true } : a));
+  };
+  const handleRestoreAnomaly = (id) => {
+    setAnomalies(prev => prev.map(a => a.id === id ? { ...a, deleted: false } : a));
+  };
   // --- Save handler (will also save annotations if present) ---
+  const handleManualClassificationChange = (id, newClassification) => {
+    setAnomalies(prev => prev.map(a =>
+        (a.id === id && a.source === 'user')
+            ? { ...a, classification: newClassification }
+            : a
+    ));
+  };
+  const manualClassificationOptions = ["Loose Joint / Point", "Wire Overload", "Other"];
+
   const handleSave = async () => {
     // Persist inspection info (images & status)
     if (updateInspection) {
       updateInspection({
         ...inspection,
-        baselineImage,
+        // baselineImage, // Do not save large image data to localStorage
         baselineWeather,
         baselineUploadDate,
-        maintenanceImage,
+        // maintenanceImage, // Do not save large image data to localStorage
         maintenanceWeather,
         maintenanceUploadDate,
         progressStatus,
+        anomalies, // Save anomalies
+        // annotatedImage, // Do not save large image data to localStorage
         inspectedDate: isCompleted ? inspection.date : inspection.inspectedDate,
         status: progressStatus.thermalUpload === "Completed" && isCompleted ? "Completed" : inspection.status
       });
@@ -119,6 +186,7 @@ export default function InspectionViewModal({
             w: Math.round(a.w),
             h: Math.round(a.h),
             confidence: a.confidence ?? null,
+            classification: a.classification ?? null,
             severity: a.severity ?? null,
             comment: a.comment ?? null,
             deleted: !!a.deleted,
@@ -191,29 +259,6 @@ export default function InspectionViewModal({
     }
   };
 
-  // ---------------- AI Analysis + Annotations ----------------
-  const [annotatedImage, setAnnotatedImage] = useState(null); // data-uri or url
-  const [anomalies, setAnomalies] = useState([]); // {id,x,y,w,h,confidence,comment,source,deleted}
-  const [isRunningAI, setIsRunningAI] = useState(false);
-
-  // Canvas / image refs for adding boxes
-  const annotatedImgRef = useRef(null);
-  const annotLayerRef = useRef(null);
-  const [isAddingBox, setIsAddingBox] = useState(false);
-  const [newBoxStart, setNewBoxStart] = useState(null);
-
-  // Helper: convert dataURL to File for upload
-  function dataURLtoFile(dataurl, filename) {
-    if (!dataurl) return null;
-    const arr = dataurl.split(',');
-    const mime = arr[0].match(/:(.*?);/)[1];
-    const bstr = atob(arr[1]);
-    let n = bstr.length;
-    const u8arr = new Uint8Array(n);
-    while (n--) u8arr[n] = bstr.charCodeAt(n);
-    return new File([u8arr], filename, { type: mime });
-  }
-
   // Run AI: POST baseline + maintenance to /analyze
   const handleRunAI = async () => {
     if (!baselineImage || !maintenanceImage) {
@@ -231,6 +276,7 @@ export default function InspectionViewModal({
       form.append('baseline', bfile);
       form.append('maintenance', mfile);
       form.append('inspection_id', inspection.id);
+      form.append('threshold', aiThreshold); // Send threshold to backend
 
       const res = await fetch("http://localhost:8000/analyze", {
         method: "POST",
@@ -244,12 +290,15 @@ export default function InspectionViewModal({
 
       const j = await res.json();
       // Expect: { annotatedImage: <data-uri or url>, anomalies: [{id,x,y,w,h,confidence,severity}] }
+      // Use the image data URI sent directly from the backend. This is crucial.
       setAnnotatedImage(j.annotatedImage);
+
       // map anomalies, ensure ids exist
       const mapped = (j.anomalies || []).map(a => ({
         id: a.id ?? `${Date.now()}_${Math.random().toString(36).slice(2,7)}`,
         x: a.x, y: a.y, w: a.w, h: a.h,
         confidence: a.confidence ?? null,
+        classification: a.classification ?? 'Unknown',
         severity: a.severity ?? null,
         comment: a.comment ?? '',
         source: 'ai',
@@ -266,19 +315,6 @@ export default function InspectionViewModal({
     }
   };
 
-  // Edit comment for anomaly
-  const handleCommentChange = (id, text) => {
-    setAnomalies(prev => prev.map(a => a.id === id ? { ...a, comment: text } : a));
-  };
-
-  // Delete (mark deleted) or restore
-  const handleDeleteAnomaly = (id) => {
-    setAnomalies(prev => prev.map(a => a.id === id ? { ...a, deleted: true } : a));
-  };
-  const handleRestoreAnomaly = (id) => {
-    setAnomalies(prev => prev.map(a => a.id === id ? { ...a, deleted: false } : a));
-  };
-
   // Add manual box (click-drag on annotated image)
   const getElementOffset = (el) => {
     const rect = el.getBoundingClientRect();
@@ -287,30 +323,60 @@ export default function InspectionViewModal({
 
   const onAnnotatedMouseDown = (e) => {
     if (!isAddingBox) return;
+    e.preventDefault(); // This is the key fix: prevent default browser drag behavior.
     const img = annotatedImgRef.current;
     if (!img) return;
-    const offset = getElementOffset(img);
-    const x = e.pageX - offset.left;
-    const y = e.pageY - offset.top;
+
+    const { x, y } = getMousePos(e);
     setNewBoxStart({ x, y });
+  };
+
+  // Helper to get true mouse position on the image, accounting for object-fit
+  const getMousePos = (e) => {
+    const img = annotatedImgRef.current;
+    if (!img || !img.naturalWidth) return { x: 0, y: 0 }; // Guard against no image
+    const rect = img.getBoundingClientRect();
+
+    // Calculate the scale of the image within its container due to object-fit: contain
+    const scale = Math.min(
+      rect.width / img.naturalWidth,
+      rect.height / img.naturalHeight
+    );
+
+    // Calculate the actual rendered dimensions of the image
+    const renderedWidth = img.naturalWidth * scale;
+    const renderedHeight = img.naturalHeight * scale;
+
+    // Calculate the offset (letterboxing) from the top-left of the container
+    const offsetX = (rect.width - renderedWidth) / 2;
+    const offsetY = (rect.height - renderedHeight) / 2;
+
+    // Get mouse position relative to the actual rendered image
+    const imageX = e.clientX - rect.left - offsetX;
+    const imageY = e.clientY - rect.top - offsetY;
+
+    // Scale the mouse position back to the natural image dimensions
+    return { x: imageX / scale, y: imageY / scale };
   };
 
   const onAnnotatedMouseUp = (e) => {
     if (!isAddingBox || !newBoxStart) return;
     const img = annotatedImgRef.current;
     if (!img) { setIsAddingBox(false); setNewBoxStart(null); return; }
-    const offset = getElementOffset(img);
-    const x2 = e.pageX - offset.left;
-    const y2 = e.pageY - offset.top;
-    const x = Math.max(0, Math.min(newBoxStart.x, x2));
-    const y = Math.max(0, Math.min(newBoxStart.y, y2));
-    const w = Math.abs(x2 - newBoxStart.x);
-    const h = Math.abs(y2 - newBoxStart.y);
-    if (w > 5 && h > 5) {
+
+    const { x: finalX, y: finalY } = getMousePos(e);
+
+    const width = Math.abs(finalX - newBoxStart.x);
+    const height = Math.abs(finalY - newBoxStart.y);
+
+    if (width > 5 && height > 5) {
+      const x = Math.min(newBoxStart.x, finalX);
+      const y = Math.min(newBoxStart.y, finalY);
       const newAnom = {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2,6)}`,
-        x, y, w, h,
+        x, y, w: width, h: height,
         confidence: null,
+        classification: '', // Default empty classification for dropdown
         severity: null,
         comment: '',
         source: 'user',
@@ -342,51 +408,56 @@ export default function InspectionViewModal({
 
   // Map anomalies to rendered overlay boxes using absolute positioned divs
   // Note: we assume backend coordinates are in image pixel coordinates of the annotatedImage
-  const renderAnomalyOverlays = () => {
+  const renderAnomalyOverlays = (key) => { // Add key to ensure re-render when image loads
     if (!annotatedImage) return null;
     // We use the naturalWidth/naturalHeight of the <img> to calculate scaling if the displayed size differs
     const imgEl = annotatedImgRef.current;
     const scaleX = imgEl ? (imgEl.width / (imgEl.naturalWidth || imgEl.width)) : 1;
     const scaleY = imgEl ? (imgEl.height / (imgEl.naturalHeight || imgEl.height)) : 1;
 
-    return anomalies.map(a => {
-      const left = a.x * scaleX;
-      const top = a.y * scaleY;
-      const width = a.w * scaleX;
-      const height = a.h * scaleY;
-      const borderColor = a.deleted ? 'rgba(150,150,150,0.9)' : (a.source === 'ai' ? 'rgba(255,0,0,0.9)' : 'rgba(255,200,0,0.95)');
-      const background = a.deleted ? 'rgba(200,200,200,0.15)' : 'transparent';
+    return visibleAnomalies.map((a, index) => {
+      // This robust logic correctly scales natural coordinates to display coordinates, accounting for object-fit
+      if (!imgEl || !imgEl.naturalWidth) return null;
+
+      const imgScale = Math.min(
+        imgEl.clientWidth / imgEl.naturalWidth,
+        imgEl.clientHeight / imgEl.naturalHeight
+      );
+
+      const offsetX = (imgEl.clientWidth - (imgEl.naturalWidth * imgScale)) / 2;
+      const offsetY = (imgEl.clientHeight - (imgEl.naturalHeight * imgScale)) / 2;
+
+      const left = (a.x * imgScale) + offsetX;
+      const top = (a.y * imgScale) + offsetY;
+      const width = a.w * imgScale;
+      const height = a.h * imgScale;
+
+      const borderColor = a.source === 'ai' ? 'rgba(255,0,0,0.9)' : 'rgba(255,200,0,0.95)';
+      const background = 'transparent';
       return (
+        // The parent div for an annotation box and its label
         <div
           key={a.id}
           className="annotation-box"
           style={{
             position: 'absolute',
-            left: `${left}px`,
+            left: `${left}px`, // Scaled coordinates
             top: `${top}px`,
             width: `${width}px`,
             height: `${height}px`,
-            border: `2px solid ${borderColor}`,
             boxSizing: 'border-box',
-            background
+            pointerEvents: 'auto', // Enable hover events
+            cursor: 'pointer'
           }}
+          onMouseEnter={() => setHoveredAnomalyId(a.id)}
+          onMouseLeave={() => setHoveredAnomalyId(null)}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', background: 'rgba(0,0,0,0.4)', color: '#fff', fontSize: 12, padding: '2px 4px' }}>
-            <div>{a.source === 'ai' ? `AI (${a.confidence ? Math.round(a.confidence*100) + '%' : '—'})` : 'User'}</div>
-            <div>
-              {a.deleted ? (
-                <button onClick={() => handleRestoreAnomaly(a.id)} style={{ marginLeft: 6 }}>Restore</button>
-              ) : (
-                <button onClick={() => handleDeleteAnomaly(a.id)} style={{ marginLeft: 6 }}>Delete</button>
-              )}
-            </div>
+          {/* The visible box */}
+          <div style={{ width: '100%', height: '100%', border: `2px solid ${borderColor}` }} />
+          {/* The number label */}
+          <div className="annotation-tag" style={{ backgroundColor: borderColor }}>
+            {index + 1}
           </div>
-          <textarea
-            placeholder="Add comment..."
-            value={a.comment || ''}
-            onChange={(e) => handleCommentChange(a.id, e.target.value)}
-            style={{ width: '100%', height: '60%', resize: 'none', border: 'none', padding: 4, boxSizing: 'border-box', background: 'rgba(255,255,255,0.9)' }}
-          />
         </div>
       );
     });
@@ -457,6 +528,15 @@ export default function InspectionViewModal({
             </label>
 
             <div style={{ marginTop: 12 }}>
+              <div className="threshold-slider">
+                <label htmlFor="ai-threshold">Anomaly Detection Threshold: {Math.round(aiThreshold * 100)}%</label>
+                <input
+                  type="range"
+                  id="ai-threshold"
+                  min="0" max="1" step="0.05"
+                  value={aiThreshold}
+                  onChange={e => setAiThreshold(parseFloat(e.target.value))} />
+              </div>
               <button
                 className="analysis-btn"
                 onClick={handleRunAI}
@@ -465,23 +545,31 @@ export default function InspectionViewModal({
                 {isRunningAI ? "Running AI..." : "Run AI Analysis"}
               </button>
               <button
+                className={isAddingBox ? "cancel-draw-btn" : ""}
                 style={{ marginLeft: 8 }}
-                onClick={() => { setIsAddingBox(true); alert("Click and drag on annotated image to add manual box"); }}
+                onClick={() => {
+                  if (isAddingBox) {
+                    setIsAddingBox(false);
+                    setNewBoxStart(null);
+                  } else {
+                    setIsAddingBox(true);
+                  }
+                }}
                 disabled={!annotatedImage}
               >
-                Add Manual Box
+                {isAddingBox ? "Cancel Drawing" : "Add Manual Box"}
               </button>
               <button style={{ marginLeft: 8 }} onClick={handleClearAnnotations}>Clear Annotations</button>
             </div>
           </div>
         </div>
 
-        {baselineImageURL && maintenanceImageURL && (
+        {maintenanceImageURL && (
           <div className="modal-section comparison">
-            <h3 className="center-text">Thermal Image Comparison</h3>
+            <h3 className="center-text">{annotatedImage ? "AI Annotated Image Comparison" : "Thermal Image Comparison"}</h3>
             <div className="comparison-flex">
               <div className="image-card">
-                <h4>Baseline Image</h4>
+                <h4>Baseline Image</h4> 
                 <div className="image-box"><img src={baselineImageURL} alt="Baseline" style={{ maxWidth: '100%' }} /></div>
                 <div className="image-info">
                   <p><strong>Date & Time:</strong> {baselineUploadDate || "N/A"}</p>
@@ -492,52 +580,123 @@ export default function InspectionViewModal({
               </div>
 
               <div className="image-card">
-                <h4>Thermal Image</h4>
-                <div className="image-box"><img src={maintenanceImageURL} alt="Thermal" style={{ maxWidth: '100%' }} /></div>
+                <h4>{annotatedImage ? "AI Annotated Image" : "Thermal Image"}</h4>
+                <div className="image-box" style={{ overflow: 'auto' }}>
+                  {annotatedImage ? (
+                    <div
+                      className="annotation-container"
+                      style={{
+                        position: 'relative',
+                        transform: `scale(${zoomLevel})`,
+                        transformOrigin: 'top left',
+                      }}
+                    >
+                      <img
+                        ref={annotatedImgRef}
+                        src={annotatedImage}
+                        alt="Annotated"
+                        onLoad={() => setImageLoaded(Date.now())}
+                        onMouseDown={onAnnotatedMouseDown}
+                        onMouseUp={onAnnotatedMouseUp}
+                        style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }}
+                      />
+                      <div
+                        ref={annotLayerRef}
+                        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', width: '100%', height: '100%' }}
+                      >
+                        {renderAnomalyOverlays(imageLoaded)}
+                      </div>
+                    </div>
+                  ) : (
+                    <img src={maintenanceImageURL} alt="Thermal" style={{ maxWidth: '100%', objectFit: 'contain' }} />
+                  )}
+                </div>
                 <div className="image-info">
                   <p><strong>Date & Time:</strong> {inspection.date || "N/A"}</p>
                   <p><strong>Weather:</strong> {maintenanceWeather}</p>
                   <p><strong>Uploader:</strong> {uploader}</p>
                   <p><strong>Image Type:</strong> Maintenance</p>
                 </div>
+                {annotatedImage && (
+                  <div className="zoom-slider-container">
+                    <label htmlFor="zoom-slider">Zoom: {Math.round(zoomLevel * 100)}%</label>
+                    <input
+                      type="range"
+                      id="zoom-slider"
+                      min="1"
+                      max="3"
+                      step="0.1"
+                      value={zoomLevel}
+                      onChange={e => setZoomLevel(parseFloat(e.target.value))}
+                    />
+                  </div>
+                )}
               </div>
-            </div>
-
-            <div className="complete-button-container">
-              <button className="inspection-complete-btn" onClick={handleComplete}>Complete</button>
             </div>
           </div>
         )}
 
         {/* Annotated AI results & editable overlays */}
-        {annotatedImage && (
+        
+
+        {/* Analysis Log */}
+        {anomalies.length > 0 && (
           <div className="modal-section">
-            <h3>AI Annotated Image (Edit & Comment)</h3>
-            <div
-              className="annotation-container"
-              style={{ position: 'relative', display: 'inline-block', border: '1px solid #ddd' }}
-              onMouseDown={onAnnotatedMouseDown}
-              onMouseUp={onAnnotatedMouseUp}
-            >
-              <img
-                ref={annotatedImgRef}
-                src={annotatedImage}
-                alt="Annotated"
-                style={{ display: 'block', maxWidth: 800, height: 'auto' }}
-              />
-              <div
-                ref={annotLayerRef}
-                style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', width: '100%', height: '100%' }}
-              >
-                {/* overlays are rendered absolutely relative to container using inline styles */}
-                <div style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'auto' }}>
-                  {renderAnomalyOverlays()}
-                </div>
-              </div>
-            </div>
-            <div style={{ marginTop: 8 }}>
-              <small>Boxes: red = AI, yellow = user. Use Delete/Restore and add comments. Click <strong>Add Manual Box</strong> then drag on image to create new boxes.</small>
-            </div>
+            <h3>Analysis Log</h3>
+            <table className="log-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Source</th>
+                  <th>Classification</th>
+                  <th>Details</th>
+                  <th>Comment</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleAnomalies.map((a, index) => (
+                  <tr key={a.id} className={a.id === hoveredAnomalyId ? 'log-row-highlight' : ''}>
+                    <td>{index + 1}</td>
+                    <td>{a.source === 'ai' ? 'AI' : 'Manual'}</td>
+                    <td>
+                      {a.source === 'ai' ? (
+                        <span className={`severity-badge ${a.severity?.toLowerCase()}`}>
+                          {a.classification}
+                        </span>
+                      ) : (
+                        <select
+                          value={a.classification || ''}
+                          onChange={(e) => handleManualClassificationChange(a.id, e.target.value)}
+                          className="log-classification-select"
+                        >
+                          <option value="" disabled>Select...</option>
+                          {manualClassificationOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      {`Pos: (${Math.round(a.x)}, ${Math.round(a.y)}) Size: ${Math.round(a.w)}x${Math.round(a.h)}`}
+                      {a.source === 'ai' && <br />}
+                      {a.source === 'ai' && `Conf: ${Math.round(a.confidence * 100)}%`}
+                    </td>
+                    <td>
+                      <textarea
+                        placeholder="Add comment..."
+                        value={a.comment || ''}
+                        onChange={(e) => handleCommentChange(a.id, e.target.value)}
+                        className="log-comment-textarea"
+                      />
+                    </td>
+                    <td>
+                      <button className="danger-btn" onClick={() => handleDeleteAnomaly(a.id)}>
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
 
@@ -552,6 +711,9 @@ export default function InspectionViewModal({
         )}
 
         <div className="inspection-modal-buttons" style={{ marginTop: 12 }}>
+          {progressStatus.aiAnalysis === "Completed" && (
+            <button className="inspection-complete-btn" onClick={handleComplete}>Complete Reviewing</button>
+          )}
           <button onClick={handleSave} className="inspection-save-btn">Save</button>
           <button onClick={onClose} className="inspection-cancel-btn">Close</button>
         </div>

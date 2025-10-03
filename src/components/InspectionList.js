@@ -65,6 +65,7 @@ const latestMaintenanceDate = pending.length
       <div style={{ marginBottom: "20px", marginTop: "10px" }}>
         <select
           value={searchFieldInspection}
+          name="searchFieldInspection"
           onChange={(e) => setSearchFieldInspection(e.target.value)}
           style={{ padding: "8px", marginRight: "10px" }}
         >
@@ -77,6 +78,7 @@ const latestMaintenanceDate = pending.length
         <input
           type="text"
           placeholder="Search"
+          name="searchQueryInspection"
           value={searchQueryInspection}
           onChange={(e) => setSearchQueryInspection(e.target.value)}
           style={{ padding: "8px", width: "200px" }}
